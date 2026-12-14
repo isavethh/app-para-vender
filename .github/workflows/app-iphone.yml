@@ -1,0 +1,72 @@
+# Arma la app de iPhone (archivo .ipa) cada vez que se suben cambios.
+# El .ipa queda en "Releases" del repositorio y se instala en el iPhone con Sideloadly desde la PC.
+name: App iPhone
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Preparar el proyecto de iPhone (Capacitor)
+        run: |
+          set -e
+          mkdir build && cd build
+          npm init -y > /dev/null
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7 @capacitor/share@7 @capacitor/filesystem@7
+          mkdir www
+          cp -R ../index.html ../styles.css ../app.js ../barcode.js ../charts.js ../reports.js ../manifest.json ../icons ../vendor www/
+          cp node_modules/@capacitor/core/dist/capacitor.js www/
+          cp ../ios-app/native.js www/
+          cp ../ios-app/capacitor.config.json .
+          sed -i '' 's#<script src="barcode.js"></script>#<script src="capacitor.js"></script><script src="native.js"></script><script src="barcode.js"></script>#' www/index.html
+          grep -q 'native.js' www/index.html
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Permisos, orientación e ícono
+        run: |
+          set -e
+          cd build/ios/App/App
+          plutil -replace NSCameraUsageDescription -string "Mi Tienda usa la cámara para escanear los códigos de las etiquetas y tomar fotos de las prendas." Info.plist
+          plutil -replace NSPhotoLibraryUsageDescription -string "Mi Tienda usa tus fotos para ponerle imagen a las prendas." Info.plist
+          plutil -replace NSPhotoLibraryAddUsageDescription -string "Mi Tienda guarda las etiquetas como imagen en tus fotos." Info.plist
+          plutil -replace CFBundleDisplayName -string "Mi Tienda" Info.plist
+          plutil -replace UISupportedInterfaceOrientations -json '["UIInterfaceOrientationPortrait"]' Info.plist
+          ICON=$(ls Assets.xcassets/AppIcon.appiconset/*.png | head -1)
+          sips -s format jpeg -z 1024 1024 "$GITHUB_WORKSPACE/icons/icon-512.png" --out /tmp/icon.jpg
+          sips -s format png /tmp/icon.jpg --out "$ICON"
+
+      - name: Compilar (sin firmar)
+        run: |
+          set -e
+          cd build/ios/App
+          if [ -d App.xcworkspace ]; then TARGET="-workspace App.xcworkspace"; else TARGET="-project App.xcodeproj"; fi
+          xcodebuild $TARGET -scheme App -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          APP=$(find dd/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          mkdir Payload && cp -R "$APP" Payload/
+          zip -qry "$GITHUB_WORKSPACE/MiTienda.ipa" Payload
+          ls -la "$GITHUB_WORKSPACE/MiTienda.ipa"
+
+      - name: Publicar el .ipa en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "app-${{ github.run_number }}" MiTienda.ipa \
+            --title "Mi Tienda para iPhone (versión ${{ github.run_number }})" \
+            --notes "Descarga MiTienda.ipa e instálalo en el iPhone con Sideloadly desde la PC." \
+            --latest

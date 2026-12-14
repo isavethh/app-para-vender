@@ -1,0 +1,9 @@
+{
+  "appId": "com.isavethh.mitienda",
+  "appName": "Mi Tienda",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#f4f4f7"
+  }
+}
